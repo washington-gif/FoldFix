@@ -34,8 +34,18 @@ class FoldService : Service(), SensorEventListener {
         const val EXTRA_POSTURE = "posture"
         const val ACTION_ROTATE = "io.github.washingtongif.foldfix.ROTATE"
 
-        /** "auto" = follow the sensor, "tabletop" = force HALF_OPENED, "tent" = force outer screen. */
+        /**
+         * "auto" = follow the sensor (manual mode: Android in control),
+         * "tabletop" = force HALF_OPENED, "tent" = outer screen while open (rear display),
+         * "folded" / "unfolded" = manual mode's buttons (force CLOSED / OPENED).
+         */
         @Volatile var posture = "auto"
+
+        /** Short status line shared by the notification and the widget. */
+        @Volatile var statusText = "Off"
+
+        /** Seconds to wait after tapping Folded, so you can close the phone first. */
+        const val FOLD_DELAY_S = 3
         private const val CHANNEL = "foldfix"
         private const val NOTIF_ID = 1
 
@@ -73,9 +83,21 @@ class FoldService : Service(), SensorEventListener {
             if (running) ctx.startService(i) else ctx.startForegroundService(i)
         }
 
-        fun nextPosture(p: String) = when (p) { "auto" -> "tabletop"; "tabletop" -> "tent"; else -> "auto" }
+        /** The three postures offered on the widget, notification and tile, by mode. */
+        fun choices(manual: Boolean) =
+            if (manual) listOf("folded", "unfolded", "tabletop") else listOf("auto", "tabletop", "tent")
 
-        fun label(p: String) = when (p) { "tabletop" -> "Tabletop"; "tent" -> "Tent"; else -> "Auto" }
+        fun nextPosture(p: String, manual: Boolean): String {
+            val c = choices(manual)
+            val i = c.indexOf(p)
+            return if (i < 0) c[0] else c[(i + 1) % c.size]
+        }
+
+        fun label(p: String) = when (p) {
+            "tabletop" -> "Tabletop"; "tent" -> "Tent"
+            "folded" -> "Folded"; "unfolded" -> "Unfolded"
+            else -> "Auto"
+        }
 
         fun stop(ctx: Context) =
             ctx.startService(Intent(ctx, FoldService::class.java).setAction(ACTION_STOP))
@@ -95,10 +117,16 @@ class FoldService : Service(), SensorEventListener {
     private var halfId = 1
     private var tentId = 0
 
-    /** Escape hatch: pressing the power button (screen off) always ends a manual posture. */
+    private fun isManualMode() = prefs.mode == "manual"
+
+    /**
+     * Escape hatch: pressing the power button (screen off) ends Tabletop or Tent.
+     * Not in manual mode: there Folded/Unfolded must survive the screen turning off,
+     * and the way back is the widget on whichever screen is in use.
+     */
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (posture != "auto") {
+            if (!isManualMode() && (posture == "tabletop" || posture == "tent")) {
                 log("Power button — manual posture ended")
                 posture = "auto"
                 applyPosture()
@@ -115,6 +143,7 @@ class FoldService : Service(), SensorEventListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            if (!::prefs.isInitialized) prefs = Prefs(this)
             worker.execute { releaseOverride("stopped by user") }
             worker.execute { stopSelf() }
             return START_NOT_STICKY
@@ -124,13 +153,13 @@ class FoldService : Service(), SensorEventListener {
             prefs = Prefs(this)
             logFile = java.io.File(filesDir, "foldfix-log.txt")
             registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
-            startForeground(
-                NOTIF_ID, notification("Waiting for Shizuku…"),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            statusText = "Waiting for Shizuku…"
             Shizuku.addBinderReceivedListenerSticky(binderListener)
             Shizuku.addRequestPermissionResultListener(permListener)
         }
+        // Always (re)confirm foreground: a widget tap may start us with startForegroundService.
+        startForeground(NOTIF_ID, notification(statusText), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        WidgetUpdater.refresh(this)
         if (intent?.action == ACTION_ROTATE && posture == "tent") {
             prefs.tentRotation = (prefs.tentRotation + 1) % 4
             worker.execute { lockTentRotation(); updateNotification("Posture: Tent") }
@@ -156,9 +185,10 @@ class FoldService : Service(), SensorEventListener {
             when (p.mode) {
                 "input" -> startInputWatch(p)
                 "sensor" -> startSensorWatch(p)
+                "manual" -> log("Manual mode: use the widget, tile or notification buttons")
                 else -> startHingeWatch(p)
             }
-            updateNotification("Active (${p.mode} mode)")
+            updateNotification(if (p.mode == "manual") "Manual — Android in control" else "Active (${p.mode} mode)")
             if (posture != "auto") applyPosture()
         }
     }
@@ -178,11 +208,33 @@ class FoldService : Service(), SensorEventListener {
                     log("Manual: Tent → state $tentId (outer screen; power button to exit) ${if (r.isNotEmpty()) "[$r]" else ""}")
                     lockTentRotation()
                 }
+                "folded" -> {
+                    restoreRotation()
+                    updateNotification("Folding in ${FOLD_DELAY_S} s — close the phone")
+                    Thread.sleep(FOLD_DELAY_S * 1000L)
+                    // Another button was tapped during the wait: that one wins.
+                    if (posture != "folded") return@execute
+                    val r = Shell.run("cmd device_state state $closedId")
+                    log("Manual: Folded → state $closedId (outer screen) ${if (r.isNotEmpty()) "[$r]" else ""}")
+                }
+                "unfolded" -> {
+                    restoreRotation()
+                    val r = Shell.run(
+                        if (openedId >= 0) "cmd device_state state $openedId" else "cmd device_state state reset"
+                    )
+                    log("Manual: Unfolded → ${if (openedId >= 0) "state $openedId" else "reset"} (inner screen) ${if (r.isNotEmpty()) "[$r]" else ""}")
+                }
                 else -> {
                     restoreRotation()
-                    log("Manual: Auto — following the sensor again")
                     applied = null
-                    sensorClosed?.let { decide(it, "back to auto") }
+                    val known = sensorClosed
+                    if (known != null) {
+                        log("Manual: Auto — following the sensor again")
+                        decide(known, "back to auto")
+                    } else {
+                        // No sensor reading to go back to (e.g. manual mode): hand control to Android.
+                        releaseOverride("Manual: Auto")
+                    }
                 }
             }
             updateNotification("Posture: ${label(posture)}")
@@ -343,9 +395,11 @@ class FoldService : Service(), SensorEventListener {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(postureAction("tabletop", 2))
-            .addAction(if (posture == "tent") rotateAction() else postureAction("tent", 3))
-            .addAction(postureAction("auto", 4))
+            .apply {
+                choices(isManualMode()).forEachIndexed { i, p ->
+                    addAction(if (p == "tent" && posture == "tent") rotateAction() else postureAction(p, 10 + i))
+                }
+            }
             .build()
     }
 
@@ -367,11 +421,17 @@ class FoldService : Service(), SensorEventListener {
         return Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Rotate ↻", pi).build()
     }
 
-    private fun updateNotification(text: String) =
+    private fun updateNotification(text: String) {
+        statusText = text
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(text))
+        WidgetUpdater.refresh(this)
+    }
 
     override fun onDestroy() {
         running = false
+        posture = "auto"
+        statusText = "Off"
+        WidgetUpdater.refresh(this)
         try { unregisterReceiver(screenOffReceiver) } catch (e: Throwable) {}
         sensorManager?.unregisterListener(this)
         inputProc?.destroy()

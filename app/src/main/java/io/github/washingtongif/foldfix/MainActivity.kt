@@ -113,9 +113,18 @@ class MainActivity : Activity(), SensorEventListener {
         val rbHinge = RadioButton(this).apply { text = "Hinge-angle sensor"; id = View.generateViewId() }
         val rbInput = RadioButton(this).apply { text = "Input event (hall / lid switch)"; id = View.generateViewId() }
         val rbSensor = RadioButton(this).apply { text = "Any sensor by name (e.g. hall)"; id = View.generateViewId() }
-        group.addView(rbHinge); group.addView(rbInput); group.addView(rbSensor)
-        group.check(when (prefs.mode) { "input" -> rbInput.id; "sensor" -> rbSensor.id; else -> rbHinge.id })
+        val rbManual = RadioButton(this).apply {
+            text = "Manual: no detection, switch with Folded / Unfolded buttons"; id = View.generateViewId()
+        }
+        group.addView(rbHinge); group.addView(rbInput); group.addView(rbSensor); group.addView(rbManual)
+        group.check(when (prefs.mode) {
+            "input" -> rbInput.id; "sensor" -> rbSensor.id; "manual" -> rbManual.id; else -> rbHinge.id
+        })
         root.addView(group)
+        root.addView(TextView(this).apply {
+            text = "Manual mode is for phones where no sensor works. Add the FoldFix widget to BOTH the " +
+                "inner and the outer home screen. Folded waits ${FoldService.FOLD_DELAY_S} s so you can close the phone."
+        })
 
         val closeBelow = number("Hinge: closed below (°)", prefs.closeBelow.toString())
         val openAbove = number("Hinge: open above (°)", prefs.openAbove.toString())
@@ -143,7 +152,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         fun save() {
             prefs.mode = when (group.checkedRadioButtonId) {
-                rbInput.id -> "input"; rbSensor.id -> "sensor"; else -> "hinge"
+                rbInput.id -> "input"; rbSensor.id -> "sensor"; rbManual.id -> "manual"; else -> "hinge"
             }
             prefs.sensorName = sensorName.text.toString()
             sensorIndex.text.toString().toFloatOrNull()?.let { prefs.sensorIndex = it.toInt() }
@@ -163,6 +172,7 @@ class MainActivity : Activity(), SensorEventListener {
         button("Save & start correction") {
             save()
             if (prefs.mode == "hinge" && prefs.closeBelow >= prefs.openAbove) { toast("'Closed below' must be less than 'open above'."); return@button }
+            WidgetUpdater.refresh(this)
             if (FoldService.running) FoldService.stop(this)
             handler.postDelayed({ FoldService.start(this) }, 600)
             toast("Started")

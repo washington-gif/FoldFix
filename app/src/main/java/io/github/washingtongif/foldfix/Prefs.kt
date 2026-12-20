@@ -5,7 +5,10 @@ import android.content.Context
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("foldfix", Context.MODE_PRIVATE)
 
-    /** "hinge" = use the hinge-angle sensor, "input" = use a kernel input event (hall/lid switch). */
+    /**
+     * "sensor" = any sensor by name (default: hall), "hinge" = hinge-angle sensor,
+     * "input" = a kernel input event, "manual" = no detection, use the widget/tile/notification buttons.
+     */
     var mode: String
         get() = sp.getString("mode", "sensor")!!
         set(v) = sp.edit().putString("mode", v).apply()

@@ -5,22 +5,23 @@ import android.content.Context
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Quick Settings tile: tap to cycle Auto → Tabletop → Tent → Auto. */
+/** Quick Settings tile: tap to cycle Auto → Tabletop → Tent (manual mode: Folded → Unfolded → Tabletop). */
 class PostureTile : TileService() {
 
     override fun onStartListening() = render()
 
     override fun onClick() {
-        FoldService.setPosture(this, FoldService.nextPosture(FoldService.posture))
+        val next = FoldService.nextPosture(FoldService.posture, Prefs(this).mode == "manual")
+        FoldService.setPosture(this, next)
         // Show the new posture straight away; the service confirms it a moment later.
-        render(FoldService.nextPosture(FoldService.posture))
+        render(next)
     }
 
     private fun render(p: String = FoldService.posture) {
         val tile = qsTile ?: return
         tile.label = "Fold: ${FoldService.label(p)}"
         tile.subtitle = if (FoldService.running) "FoldFix" else "FoldFix (off)"
-        tile.state = if (p == "auto") Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+        tile.state = if (p == "auto" || !FoldService.running) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
         tile.updateTile()
     }
 }

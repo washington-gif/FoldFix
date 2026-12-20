@@ -29,7 +29,8 @@ After installing (steps below), check with the app's diagnostic buttons:
    Under *Fold-related sensors*, the **Hall Effect Sensor** should show readings going
    between `0.00` and `1.00`, while **Hinge Angle** shows `SILENT`.
 
-If the hall sensor is also silent, FoldFix can't help — the fault is likely hardware.
+If the hall sensor is also silent, automatic switching can't work — but **manual mode**
+(see below) still lets you switch screens with one tap from a home-screen widget.
 
 Tested on: original Pixel Fold (2023). Other foldables are untested.
 
@@ -64,13 +65,38 @@ Quick Settings tile (edit your tiles to add it):
 | **Tabletop** | Tells Android the phone is half-open, so apps that support it (YouTube, Camera, Meet…) use their tabletop layout. App support varies. |
 | **Tent** | Uses rear-display mode: the outer screen is used while the phone stands half-open. Rotation is locked; use **Rotate ↻** in the notification if it's the wrong way up. |
 
-**To get out of any manual posture:** press the power button, or fully close the phone.
+**To get out of Tabletop or Tent:** press the power button, or fully close the phone.
 FoldFix always returns to Auto after a reboot.
+
+## Home-screen widget (new in 1.1.0)
+
+Long-press your home screen → **Widgets** → **FoldFix** → drag **FoldFix posture** onto the
+home screen. It shows FoldFix's status and three one-tap buttons (the active one is highlighted):
+
+- **Automatic modes:** Auto · Tabletop · Tent
+- **Manual mode:** Folded · Unfolded · Tabletop
+
+If FoldFix isn't running, tapping a button starts it.
+
+## Manual mode (new in 1.1.0)
+
+For phones where **no fold sensor works**, so nothing can be detected automatically.
+In FoldFix, choose **Manual: no detection** under *Configure*, then **Save & start correction**.
+
+- **Folded** — switches to the outer screen after a **3-second pause**, so you can close the
+  phone first (the inner screen stops responding to touch once it switches).
+- **Unfolded** — switches back to the inner screen.
+- **Tabletop** — the half-open layout, as above.
+
+⚠️ **Put the widget on both home screens** — the inner one *and* the outer one — so the button
+to switch back is always on the screen you're using. Folded/Unfolded stay as set when the screen
+turns off; a reboot always hands control back to Android.
 
 ## Troubleshooting
 
-- **Screen ignores touches / stuck on the wrong screen** — press the power button. If that
-  doesn't help, restart the phone; FoldFix's override never survives a reboot.
+- **Screen ignores touches / stuck on the wrong screen** — press the power button (in manual
+  mode: tap **Unfolded** on the outer screen's widget). If that doesn't help, restart the phone;
+  FoldFix's override never survives a reboot.
 - **Nothing happens when closing** — check Shizuku says *running*, and look at the
   **Service log** at the bottom of FoldFix (it survives restarts). Include it in any bug report.
 - **Wrong screen when closed/open** — untick *closed when value is ABOVE threshold* and start again.
@@ -78,7 +104,7 @@ FoldFix always returns to Auto after a reboot.
 ## How it works
 
 - `cmd device_state state <id>` asks Android's DeviceStateManager to treat the phone as
-  CLOSED (0), HALF_OPENED (1) or REAR_DISPLAY_STATE (3).
+  CLOSED (0), HALF_OPENED (1), OPENED (2) or REAR_DISPLAY_STATE (3).
 - `cmd device_state state reset` hands control back to Android.
 - Both run through Shizuku with shell permission. Open-state decisions are left to Android.
 
